@@ -7,7 +7,18 @@
  */
 
 self.addEventListener('install', function () { self.skipWaiting(); });
-self.addEventListener('activate', function (ev) { ev.waitUntil(self.clients.claim()); });
+self.addEventListener('activate', function (ev) {
+  /* Il pezzo di prima teneva delle copie delle pagine: finché restano, c'è
+     chi continua a vedere la versione vecchia dell'app. Qui si buttano. */
+  ev.waitUntil(
+    caches.keys()
+      .then(function (nomi) {
+        return Promise.all(nomi.map(function (n) { return caches.delete(n); }));
+      })
+      .catch(function () { /* niente da buttare */ })
+      .then(function () { return self.clients.claim(); })
+  );
+});
 
 self.addEventListener('push', function (ev) {
   var dati = { titolo: 'River Gospel Mass Choir', testo: '', url: './' };

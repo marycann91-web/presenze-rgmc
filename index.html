@@ -85,6 +85,21 @@
   #notif .btn{padding:11px 20px;font-size:.92rem}
   #chiudiNotif{position:absolute;top:8px;right:10px;border:0;background:none;
     font-size:1.15rem;color:#a9a196;cursor:pointer;line-height:1}
+
+  /* il campanello resta sempre a portata di pollice finché le notifiche
+     non sono accese: chi si è perso il riquadro lo trova comunque */
+  #campanello{position:fixed;right:14px;z-index:8;
+    bottom:calc(14px + env(safe-area-inset-bottom,0px));
+    width:54px;height:54px;border-radius:50%;border:1px solid #e6ded0;background:#fff;
+    box-shadow:0 8px 22px rgba(15,58,44,.20);display:none;cursor:pointer;
+    align-items:center;justify-content:center;color:#0f3a2c;padding:0}
+  body.mostra-campanello #campanello{display:flex}
+  /* finché il riquadro è aperto il campanello sta nascosto: il pulsante
+     è già lì dentro, e due cose nello stesso angolo si accavallano */
+  body.mostra-notif #campanello,
+  body.mostra-come #campanello{display:none}
+  #campanello::after{content:"";position:absolute;top:11px;right:11px;width:9px;height:9px;
+    border-radius:50%;background:#c6a467;border:2px solid #fff}
 </style>
 </head>
 <body>
@@ -99,11 +114,19 @@
 
 <iframe id="app" title="Presenze River Gospel Mass Choir" allow="clipboard-write"></iframe>
 
+<button type="button" id="campanello" aria-label="Attiva gli avvisi sul telefono">
+  <svg width="25" height="25" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+       stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <path d="M18 8a6 6 0 1 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"></path>
+    <path d="M13.7 21a2 2 0 0 1-3.4 0"></path>
+  </svg>
+</button>
+
 <div id="notif">
   <button type="button" id="chiudiNotif" aria-label="Chiudi">&times;</button>
   <b>Vuoi un avviso sul telefono?</b>
-  <p>La mattina dei giorni di prova, di concerto e del tuo turno di allestimento.
-     Niente altro, e si può spegnere quando vuoi.</p>
+  <p>La mattina dei giorni di prova, di concerto e del tuo turno. E la sera prima
+     che scadano le risposte, se non hai ancora risposto. Niente altro.</p>
   <button type="button" class="btn" id="attivaNotif">Attiva le notifiche</button>
 </div>
 
@@ -241,37 +264,49 @@
   }
 
   function proponiNotifiche() {
-    if (!chiavePush || !notificheDisponibili()) return;
-    if (Notification.permission !== 'default') return;
+    aggiornaCampanello();
+    if (!notificheDisponibili()) return;
+    if (Notification.permission === 'granted') { iscrivi(); return; }
+    if (Notification.permission !== 'default' || !chiavePush) return;
     var rifiutato = false;
-    try { rifiutato = localStorage.getItem('rgmc.notif') === 'no'; } catch (e) {}
+    try { rifiutato = sessionStorage.getItem('rgmc.notif') === 'no'; } catch (e) {}
     if (rifiutato) return;
     setTimeout(function () { document.body.classList.add('mostra-notif'); }, 1800);
   }
 
-  function chiaveInByte(b64) {
-    var s = String(b64).replace(/-/g, '+').replace(/_/g, '/');
-    while (s.length % 4) s += '=';
-    var raw = atob(s), out = new Uint8Array(raw.length);
-    for (var i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i);
-    return out;
+  /* Il campanello si vede finché il permesso non è dato. Su iPhone si vede
+     anche prima che l'app sia sulla Home: toccandolo si spiega come fare,
+     invece di lasciare la persona a chiedersi perché lei non lo vede. */
+  function aggiornaCampanello() {
+    var serve = supportoBase() && Notification.permission !== 'granted';
+    document.body.classList.toggle('mostra-campanello', serve);
   }
 
-  $('chiudiNotif').addEventListener('click', function () {
-    document.body.classList.remove('mostra-notif');
-    try { localStorage.setItem('rgmc.notif', 'no'); } catch (e) {}
-  });
+  function supportoBase() {
+    return 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+  }
 
-  $('attivaNotif').addEventListener('click', function () {
-    if (!chiavePush) return;
-    Notification.requestPermission().then(function (esito) {
-      document.body.classList.remove('mostra-notif');
-      if (esito !== 'granted') return;
+  /* La chiave del coro la sa l'app, non questa pagina. Se non è ancora
+     arrivata, la si chiede e si aspetta qualche secondo. */
+  function chiediChiave() {
+    if (chiavePush) return Promise.resolve(chiavePush);
+    mandaAllApp('chiedi-chiave', null);
+    return new Promise(function (risolvi) {
+      var giri = 0;
+      var t = setInterval(function () {
+        if (chiavePush || ++giri > 20) { clearInterval(t); risolvi(chiavePush); }
+      }, 300);
+    });
+  }
+
+  function iscrivi() {
+    return chiediChiave().then(function (chiave) {
+      if (!chiave) return;
       return navigator.serviceWorker.ready.then(function (reg) {
         return reg.pushManager.getSubscription().then(function (gia) {
           return gia || reg.pushManager.subscribe({
             userVisibleOnly: true,
-            applicationServerKey: chiaveInByte(chiavePush)
+            applicationServerKey: chiaveInByte(chiave)
           });
         });
       }).then(function (sub) {
@@ -283,10 +318,45 @@
           dispositivo: navigator.platform || ''
         });
       });
+    }).then(aggiornaCampanello, aggiornaCampanello);
+  }
+
+  function attivaNotifiche() {
+    /* su iPhone il permesso esiste solo per l'app salvata sulla Home */
+    if (eIphone && !standalone) {
+      document.body.classList.remove('mostra-notif');
+      document.body.classList.add('mostra-come');
+      return;
+    }
+    Notification.requestPermission().then(function (esito) {
+      document.body.classList.remove('mostra-notif');
+      aggiornaCampanello();
+      if (esito === 'granted') iscrivi();
     }).catch(function () {
       document.body.classList.remove('mostra-notif');
+      aggiornaCampanello();
     });
+  }
+
+  function chiaveInByte(b64) {
+    var s = String(b64).replace(/-/g, '+').replace(/_/g, '/');
+    while (s.length % 4) s += '=';
+    var raw = atob(s), out = new Uint8Array(raw.length);
+    for (var i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i);
+    return out;
+  }
+
+  /* "non ora" vale per questa sessione: la prossima volta si ripropone,
+     e intanto il campanello resta lì */
+  $('chiudiNotif').addEventListener('click', function () {
+    document.body.classList.remove('mostra-notif');
+    try { sessionStorage.setItem('rgmc.notif', 'no'); } catch (e) {}
   });
+
+  $('attivaNotif').addEventListener('click', attivaNotifiche);
+  $('campanello').addEventListener('click', attivaNotifiche);
+
+  aggiornaCampanello();
 })();
 </script>
 </body>
