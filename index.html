@@ -143,6 +143,8 @@
   /* ---- istruzioni per salvarla sulla home ---- */
   var standalone = window.matchMedia('(display-mode: standalone)').matches ||
     window.navigator.standalone === true;
+  var eIphone = /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+    (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
   var visto = false;
   try { visto = localStorage.getItem('rgmc.home') === 'fatto'; } catch (e) {}
 
@@ -230,9 +232,12 @@
      sicuro nel foglio. */
   var chiavePush = null;
 
+  /* Su iPhone le notifiche esistono solo per l'app salvata sulla Home:
+     è una regola di Apple. Su Android e sul computer funzionano anche
+     dal browser normale, quindi lì non si chiede di installare niente. */
   function notificheDisponibili() {
     return 'serviceWorker' in navigator && 'PushManager' in window &&
-      'Notification' in window && standalone;
+      'Notification' in window && (standalone || !eIphone);
   }
 
   function proponiNotifiche() {
