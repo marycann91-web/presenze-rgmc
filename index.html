@@ -242,6 +242,9 @@
       try {
         ev.source.postMessage({ rgmc: 1, tipo: 'host', valore: leggiCredenziali() }, ev.origin);
       } catch (e) { /* niente da fare */ }
+      /* e subito dopo come stanno gli avvisi: così l'app lo sa senza
+         doverlo chiedere, e non resta a pensare di essere sola */
+      raccontaStato();
     } else if (d.tipo === 'salva') {
       scriviCredenziali(d.valore);
     } else if (d.tipo === 'push-chiave') {
