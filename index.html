@@ -250,6 +250,9 @@
     } else if (d.tipo === 'push-chiave') {
       chiavePush = d.valore || null;
       proponiNotifiche();
+    } else if (d.tipo === 'riprova-iscrizione') {
+      if (notificheDisponibili() && Notification.permission === 'granted') iscrivi();
+      else raccontaStato();
     }
   });
 
@@ -305,9 +308,15 @@
 
   function proponiNotifiche() {
     aggiornaCampanello();
+    /* Se il permesso c'è, prima si prova a iscriversi e POI si racconta com'è
+       andata: raccontarlo subito vorrebbe dire dire "non iscritto" un attimo
+       prima di iscriversi, e spaventare per niente. */
+    if (notificheDisponibili() && Notification.permission === 'granted') {
+      iscrivi();
+      return;
+    }
     raccontaStato();
     if (!notificheDisponibili()) return;
-    if (Notification.permission === 'granted') { iscrivi(); return; }
     if (Notification.permission !== 'default' || !chiavePush) return;
     var rifiutato = false;
     try { rifiutato = sessionStorage.getItem('rgmc.notif') === 'no'; } catch (e) {}
