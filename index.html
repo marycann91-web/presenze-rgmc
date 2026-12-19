@@ -168,6 +168,12 @@
     window.navigator.standalone === true;
   var eIphone = /iPad|iPhone|iPod/.test(navigator.userAgent) ||
     (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  /* La finestra interna di WhatsApp, Facebook, Instagram e simili: il
+     permesso lo concede, ma l'iscrizione agli avvisi non la sa creare.
+     È il motivo più frequente per cui su Android "ho dato consenti" non
+     si trasforma in niente. Samsung Internet invece funziona, e resta fuori. */
+  var eFinestraInterna = /;\s*wv\)|FBAN|FBAV|FB_IAB|Instagram|Line\/|MicroMessenger|GSA\//
+    .test(navigator.userAgent);
   var visto = false;
   try { visto = localStorage.getItem('rgmc.home') === 'fatto'; } catch (e) {}
 
@@ -259,12 +265,44 @@
      è una regola di Apple. Su Android e sul computer funzionano anche
      dal browser normale, quindi lì non si chiede di installare niente. */
   function notificheDisponibili() {
-    return 'serviceWorker' in navigator && 'PushManager' in window &&
-      'Notification' in window && (standalone || !eIphone);
+    return supportoBase() && !eFinestraInterna && (standalone || !eIphone);
+  }
+
+  /* Quello che il telefono può e non può fare, detto all'app perché possa
+     spiegarlo alla persona invece di lasciarla a indovinare. */
+  function statoNotifiche() {
+    var supporto = supportoBase();
+    return {
+      supporto: supporto,
+      permesso: supporto ? Notification.permission : 'assente',
+      standalone: standalone,
+      iphone: eIphone,
+      finestraInterna: eFinestraInterna,
+      endpoint: ''
+    };
+  }
+
+  /* Oltre al permesso si dice anche QUALE iscrizione ha questo telefono:
+     così l'app può controllare se è davvero finita nel foglio, invece di
+     fidarsi del fatto che il permesso c'è. */
+  function raccontaStato() {
+    var base = statoNotifiche();
+    if (!base.supporto || base.permesso !== 'granted') {
+      mandaAllApp('push-stato', base);
+      return;
+    }
+    navigator.serviceWorker.ready
+      .then(function (reg) { return reg.pushManager.getSubscription(); })
+      .then(function (sub) {
+        base.endpoint = sub ? sub.endpoint : '';
+        mandaAllApp('push-stato', base);
+      })
+      .catch(function () { mandaAllApp('push-stato', base); });
   }
 
   function proponiNotifiche() {
     aggiornaCampanello();
+    raccontaStato();
     if (!notificheDisponibili()) return;
     if (Notification.permission === 'granted') { iscrivi(); return; }
     if (Notification.permission !== 'default' || !chiavePush) return;
@@ -318,23 +356,33 @@
           dispositivo: navigator.platform || ''
         });
       });
-    }).then(aggiornaCampanello, aggiornaCampanello);
+    }).then(function () { aggiornaCampanello(); raccontaStato(); },
+            function () { aggiornaCampanello(); raccontaStato(); });
   }
 
   function attivaNotifiche() {
+    /* dentro la finestra di WhatsApp non si va da nessuna parte */
+    if (eFinestraInterna) {
+      document.body.classList.remove('mostra-notif');
+      raccontaStato();
+      return;
+    }
     /* su iPhone il permesso esiste solo per l'app salvata sulla Home */
     if (eIphone && !standalone) {
       document.body.classList.remove('mostra-notif');
       document.body.classList.add('mostra-come');
+      raccontaStato();
       return;
     }
     Notification.requestPermission().then(function (esito) {
       document.body.classList.remove('mostra-notif');
       aggiornaCampanello();
+      raccontaStato();
       if (esito === 'granted') iscrivi();
     }).catch(function () {
       document.body.classList.remove('mostra-notif');
       aggiornaCampanello();
+      raccontaStato();
     });
   }
 
