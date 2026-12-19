@@ -266,6 +266,7 @@
      arriva dall'app; l'iscrizione fatta qui torna all'app, che la mette al
      sicuro nel foglio. */
   var chiavePush = null;
+  var ultimoErrore = '';
 
   /* Su iPhone le notifiche esistono solo per l'app salvata sulla Home:
      è una regola di Apple. Su Android e sul computer funzionano anche
@@ -284,7 +285,8 @@
       standalone: standalone,
       iphone: eIphone,
       finestraInterna: eFinestraInterna,
-      endpoint: ''
+      endpoint: '',
+      errore: ultimoErrore
     };
   }
 
@@ -349,10 +351,22 @@
     });
   }
 
+  /* Se il pezzo in ascolto non si fa vivo entro dieci secondi è inutile
+     aspettarlo per sempre: meglio dirlo. */
+  function swPronto() {
+    return Promise.race([
+      navigator.serviceWorker.ready,
+      new Promise(function (_, no) {
+        setTimeout(function () { no(new Error('il pezzo in ascolto non si avvia')); }, 10000);
+      })
+    ]);
+  }
+
   function iscrivi() {
+    ultimoErrore = '';
     return chiediChiave().then(function (chiave) {
-      if (!chiave) return;
-      return navigator.serviceWorker.ready.then(function (reg) {
+      if (!chiave) throw new Error('chiave del coro non arrivata');
+      return swPronto().then(function (reg) {
         return reg.pushManager.getSubscription().then(function (gia) {
           return gia || reg.pushManager.subscribe({
             userVisibleOnly: true,
@@ -368,8 +382,14 @@
           dispositivo: navigator.platform || ''
         });
       });
-    }).then(function () { aggiornaCampanello(); raccontaStato(); },
-            function () { aggiornaCampanello(); raccontaStato(); });
+    }).then(function () {
+      aggiornaCampanello(); raccontaStato();
+    }, function (err) {
+      /* il motivo esatto, da far leggere a chi ci sta sbattendo la testa */
+      ultimoErrore = ((err && err.name) ? err.name + ': ' : '') +
+        ((err && err.message) ? err.message : String(err));
+      aggiornaCampanello(); raccontaStato();
+    });
   }
 
   function attivaNotifiche() {
